@@ -1,0 +1,93 @@
+[tools]
+clusterctl = "1.14"
+helm = "3"
+k3d = "latest"
+kubectl = "1.35"
+mkcert = "latest"
+
+[tasks.fleet-up]
+quiet = true
+description = "Start the local k3d hub cluster, bootstrap Flux and let Cluster API create the spokes (staging and production)"
+dir = "k3d"
+run = """
+[ -n "${GITHUB_TOKEN:-}" ] || { printf "GitHub token: " && stty -echo && read -r GITHUB_TOKEN && stty echo && echo; }
+
+mkdir -p certs
+mkcert -install
+mkcert -cert-file certs/cert.pem -key-file certs/key.pem "*.multicluster.localhost"
+
+DOCKER_SOCK=$(docker context inspect -f '{% raw %}{{ .Endpoints.docker.Host }}{% endraw %}' | sed 's|^unix://||')
+k3d cluster create --config hub.yaml --volume "${DOCKER_SOCK}:/var/run/docker.sock@server:*"
+
+kubectl config use-context "k3d-hub"
+helm --kube-context k3d-hub upgrade -i --create-namespace -n flux-system flux-operator \
+  oci://ghcr.io/controlplaneio-fluxcd/charts/flux-operator \
+  --set web.enabled=false
+kubectl --context k3d-hub create secret generic -n flux-system flux-system \
+  --from-literal username="${GITHUB_USER}" \
+  --from-literal password="${GITHUB_TOKEN}" \
+  --dry-run=client -o yaml | kubectl --context k3d-hub apply -f -
+kubectl --context k3d-hub apply -f ../hub/flux-instance.yaml
+
+mise run fleet-lb
+"""
+
+[tasks.fleet-lb]
+quiet = true
+description = "Wait for the spoke clusters and (re)start the nginx load balancer pointing at their nodes"
+dir = "k3d"
+run = """
+for c in staging production; do
+  echo "Waiting for ${c}..."
+  until kubectl --context k3d-hub -n "$c" get kustomization apps >/dev/null 2>&1; do sleep 10; done
+  kubectl --context k3d-hub -n "$c" wait kustomization/apps --for=condition=Ready --timeout=30m
+done
+
+for c in staging production; do
+  printf 'upstream %s {\\n' "$c"
+  docker ps --filter "label=io.x-k8s.kind.cluster=${c}" \
+    --format '{% raw %}{{ .Names }} {{ .Label "io.x-k8s.kind.role" }}{% endraw %}' |
+    awk '$2 != "external-load-balancer" { printf "  server %s:80;\\n", $1 }'
+  printf '}\\n'
+done >upstreams.conf
+
+docker compose up -d --force-recreate
+"""
+
+[tasks.fleet-kubeconfig]
+quiet = true
+description = "Write host-reachable kubeconfigs for the spoke clusters to k3d/kubeconfigs"
+dir = "k3d"
+run = """
+umask 077
+mkdir -p kubeconfigs
+for c in staging production; do
+  f="kubeconfigs/${c}.kubeconfig"
+  clusterctl get kubeconfig "$c" -n "$c" --kubeconfig-context k3d-hub >"$f"
+  hp=$(docker port "${c}-lb" 6443/tcp | head -1 | sed 's/0.0.0.0/127.0.0.1/')
+  sed -i "s#server:.*#server: https://${hp}#" "$f"
+  echo "${PWD}/${f}"
+done
+"""
+
+[tasks.fleet-down]
+quiet = true
+description = "Delete the Cluster API spokes and tear down the k3d hub cluster"
+dir = "k3d"
+usage = 'flag "--ca" help="Also remove mkcert CA from system trust store"'
+run = """
+docker compose down
+if k3d cluster get hub >/dev/null 2>&1 && kubectl --context k3d-hub get crd clusters.cluster.x-k8s.io >/dev/null 2>&1; then
+  kubectl --context k3d-hub -n flux-system scale deployment --all --replicas=0
+  kubectl --context k3d-hub delete clusters.cluster.x-k8s.io --all -A --timeout=10m
+fi
+k3d cluster delete hub
+rm -f upstreams.conf
+rm -rf kubeconfigs
+rm -rf certs
+[ "${usage_ca:-false}" = "true" ] && mkcert -uninstall || true
+"""
+
+[env]
+GITHUB_USER = "thewalterman"
+GITHUB_TOKEN = { age = "YWdlLWVuY3J5cHRpb24ub3JnL3YxCi0+IFgyNTUxOSBpdllLaGRzcldXMlo0Vk5HM2c5Zy9kelBGZFFic284SlkyYzZNS2Jtd1c0CkZuaDJHUWt4UFdFUmJZdE5yT3JPTXJ6a3crRXliOE9hSUF6MzdkSFhBYk0KLT4gc3NoLWVkMjU1MTkgU1RoWUdnIFFpdU1pblp3RHkxYjFsaElERGFaTHhDRVZYTS9ocXVBSkxzMCtwQ2x6QjAKZEdybEQyVlp5V1F2d25hQzJPR25vbi9wb3hJZGdUTmVnYjB4SlRLOEJvUQotPiBmVSpuLWdyZWFzZSB2Wwp2NEg4WWIxclkyRmhGNEVuVUk5czRDbXFqNWx1WFVXbWpkRUFUdUYybHhwb1RWSUduQkpQQUNOSGV5VU5OY0lZCjdMQlE3dWxvSjVqazhHR0V1SktXRncKLS0tIFhPdjVJcTJCdjdIQVJFbmJtR1d1QzY4UGpaVFh6emoreVdwakU4cVMrUEEKlf211+A4MF+EuMSpsGAPKsSAriuZI1nTrtj+28A2RzRQLvL4XOen09/XV8RQMrHDeof4SJKvdfE3ErplT14hkuJoLJiLWpKRv4shIHO5FWKwzZVRoNYb1fKOXlL9XQsgQ2iyTXo8xw/QJyBgCw3smg0bGUXjA+cecB//J3k" }

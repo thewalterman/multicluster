@@ -1,0 +1,10 @@
+# Credentials & secrets
+.env
+k3d/certs/
+k3d/upstreams.conf
+k3d/kubeconfigs/
+
+# OS
+.DS_Store
+.DS_Store?
+Thumbs.db

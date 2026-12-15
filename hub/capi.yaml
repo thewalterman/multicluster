@@ -1,0 +1,87 @@
+---
+apiVersion: kustomize.toolkit.fluxcd.io/v1
+kind: Kustomization
+metadata:
+  name: capi-operator
+  namespace: flux-system
+spec:
+  interval: 1h
+  retryInterval: 3m
+  timeout: 10m
+  prune: true
+  wait: true
+  path: ./capi/operator
+  sourceRef:
+    kind: GitRepository
+    name: flux-system
+---
+apiVersion: kustomize.toolkit.fluxcd.io/v1
+kind: Kustomization
+metadata:
+  name: capi-providers
+  namespace: flux-system
+spec:
+  dependsOn:
+    - name: capi-operator
+  interval: 1h
+  retryInterval: 3m
+  timeout: 10m
+  prune: true
+  wait: true
+  path: ./capi/providers
+  sourceRef:
+    kind: GitRepository
+    name: flux-system
+  healthCheckExprs:
+    - apiVersion: operator.cluster.x-k8s.io/v1alpha2
+      kind: CoreProvider
+      current: status.conditions.exists(c, c.type == 'Ready' && c.status == 'True')
+    - apiVersion: operator.cluster.x-k8s.io/v1alpha2
+      kind: BootstrapProvider
+      current: status.conditions.exists(c, c.type == 'Ready' && c.status == 'True')
+    - apiVersion: operator.cluster.x-k8s.io/v1alpha2
+      kind: ControlPlaneProvider
+      current: status.conditions.exists(c, c.type == 'Ready' && c.status == 'True')
+    - apiVersion: operator.cluster.x-k8s.io/v1alpha2
+      kind: InfrastructureProvider
+      current: status.conditions.exists(c, c.type == 'Ready' && c.status == 'True')
+---
+apiVersion: kustomize.toolkit.fluxcd.io/v1
+kind: Kustomization
+metadata:
+  name: capi-clustertemplates
+  namespace: flux-system
+spec:
+  dependsOn:
+    - name: capi-providers
+  interval: 1h
+  retryInterval: 3m
+  timeout: 5m
+  prune: true
+  wait: true
+  path: ./capi/clustertemplates
+  sourceRef:
+    kind: GitRepository
+    name: flux-system
+---
+apiVersion: kustomize.toolkit.fluxcd.io/v1
+kind: Kustomization
+metadata:
+  name: capi-clusterclasses
+  namespace: flux-system
+spec:
+  dependsOn:
+    - name: capi-clustertemplates
+  interval: 1h
+  retryInterval: 3m
+  timeout: 5m
+  prune: true
+  wait: true
+  path: ./capi/clusterclasses
+  sourceRef:
+    kind: GitRepository
+    name: flux-system
+  healthCheckExprs:
+    - apiVersion: cluster.x-k8s.io/v1beta2
+      kind: ClusterClass
+      current: status.conditions.exists(c, c.type == 'VariablesReady' && c.status == 'True' && c.observedGeneration == metadata.generation) && status.conditions.exists(c, c.type == 'RefVersionsUpToDate' && c.status == 'True')

@@ -1,0 +1,14 @@
+# Flux ignore
+
+# Local dev tooling & docs
+*.md
+*.toml
+.env*
+*.kubeconfig
+
+# IDE & tooling metadata
+.claude/
+.DS_Store
+
+# Generated kubeconfig working directory
+k3d/

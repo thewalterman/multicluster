@@ -1,0 +1,40 @@
+---
+apiVersion: source.toolkit.fluxcd.io/v1
+kind: HelmRepository
+metadata:
+  name: homepage
+spec:
+  interval: 1h
+  url: https://jameswynn.github.io/helm-charts
+---
+apiVersion: helm.toolkit.fluxcd.io/v2
+kind: HelmRelease
+metadata:
+  name: homepage
+spec:
+  chart:
+    spec:
+      chart: homepage
+      sourceRef:
+        kind: HelmRepository
+        name: homepage
+  install:
+    crds: Create
+  upgrade:
+    crds: CreateReplace
+  interval: 1h
+  releaseName: homepage
+  targetNamespace: homepage
+  values:
+    config:
+      settings:
+        hideVersion: true
+        disableUpdateCheck: true
+        statusStyle: dot
+        headerStyle: boxed
+        layout:
+          Homepage:
+            icon: homepage
+      kubernetes:
+        mode: default
+      bookmarks: {}

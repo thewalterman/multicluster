@@ -1,0 +1,155 @@
+---
+apiVersion: fluxcd.controlplane.io/v1
+kind: ResourceSet
+metadata:
+  name: spokes
+  namespace: flux-system
+spec:
+  dependsOn:
+    - apiVersion: kustomize.toolkit.fluxcd.io/v1
+      kind: Kustomization
+      name: capi-clusterclasses
+      namespace: flux-system
+      ready: true
+  inputs:
+    - name: staging
+    - name: production
+  resources:
+    - apiVersion: v1
+      kind: Namespace
+      metadata:
+        name: << inputs.name >>
+    - apiVersion: kustomize.toolkit.fluxcd.io/v1
+      kind: Kustomization
+      metadata:
+        name: cluster
+        namespace: << inputs.name >>
+      spec:
+        interval: 1h
+        retryInterval: 3m
+        timeout: 15m
+        prune: true
+        wait: true
+        targetNamespace: << inputs.name >>
+        path: ./clusters/<< inputs.name >>/cluster
+        sourceRef:
+          kind: GitRepository
+          name: flux-system
+          namespace: flux-system
+        postBuild:
+          substitute:
+            CLUSTER_NAME: << inputs.name >>
+        healthCheckExprs:
+          - apiVersion: cluster.x-k8s.io/v1beta2
+            kind: Cluster
+            current: status.observedGeneration == metadata.generation && status.conditions.exists(c, c.type == 'Available' && c.status == 'True')
+    - apiVersion: kustomize.toolkit.fluxcd.io/v1
+      kind: Kustomization
+      metadata:
+        name: tenants
+        namespace: << inputs.name >>
+      spec:
+        dependsOn:
+          - name: cluster
+        interval: 1h
+        retryInterval: 3m
+        timeout: 5m
+        prune: true
+        wait: true
+        deletionPolicy: Orphan
+        path: ./clusters/<< inputs.name >>/tenants
+        sourceRef:
+          kind: GitRepository
+          name: flux-system
+          namespace: flux-system
+        kubeConfig:
+          secretRef:
+            name: << inputs.name >>-kubeconfig
+        postBuild:
+          substitute:
+            CLUSTER_NAME: << inputs.name >>
+    - apiVersion: kustomize.toolkit.fluxcd.io/v1
+      kind: Kustomization
+      metadata:
+        name: infrastructure
+        namespace: << inputs.name >>
+      spec:
+        dependsOn:
+          - name: tenants
+        interval: 1h
+        retryInterval: 3m
+        timeout: 5m
+        prune: true
+        wait: true
+        targetNamespace: << inputs.name >>
+        path: ./clusters/<< inputs.name >>/infrastructure
+        sourceRef:
+          kind: GitRepository
+          name: flux-system
+          namespace: flux-system
+        patches:
+          - target:
+              kind: HelmRelease
+            patch: |
+              - op: add
+                path: /spec/kubeConfig
+                value:
+                  secretRef:
+                    name: << inputs.name >>-kubeconfig
+              - op: add
+                path: /spec/serviceAccountName
+                value: flux-cluster-admin
+    - apiVersion: kustomize.toolkit.fluxcd.io/v1
+      kind: Kustomization
+      metadata:
+        name: configurations
+        namespace: << inputs.name >>
+      spec:
+        dependsOn:
+          - name: infrastructure
+        interval: 1h
+        retryInterval: 3m
+        timeout: 5m
+        prune: true
+        wait: true
+        deletionPolicy: Orphan
+        path: ./clusters/<< inputs.name >>/configurations
+        sourceRef:
+          kind: GitRepository
+          name: flux-system
+          namespace: flux-system
+        kubeConfig:
+          secretRef:
+            name: << inputs.name >>-kubeconfig
+        serviceAccountName: flux-cluster-admin
+    - apiVersion: kustomize.toolkit.fluxcd.io/v1
+      kind: Kustomization
+      metadata:
+        name: apps
+        namespace: << inputs.name >>
+      spec:
+        dependsOn:
+          - name: infrastructure
+        targetNamespace: << inputs.name >>
+        interval: 1h
+        retryInterval: 3m
+        timeout: 5m
+        prune: true
+        wait: true
+        path: ./clusters/<< inputs.name >>/apps
+        sourceRef:
+          kind: GitRepository
+          name: flux-system
+          namespace: flux-system
+        patches:
+          - target:
+              kind: HelmRelease
+            patch: |
+              - op: add
+                path: /spec/kubeConfig
+                value:
+                  secretRef:
+                    name: << inputs.name >>-kubeconfig
+              - op: add
+                path: /spec/serviceAccountName
+                value: flux-cluster-admin

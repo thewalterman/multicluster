@@ -1,0 +1,56 @@
+---
+apiVersion: infrastructure.cluster.x-k8s.io/v1beta2
+kind: DockerClusterTemplate
+metadata:
+  name: k3s-docker
+spec:
+  template:
+    spec: {}
+---
+apiVersion: controlplane.cluster.x-k8s.io/v1beta2
+kind: KThreesControlPlaneTemplate
+metadata:
+  name: k3s-docker-control-plane
+spec:
+  template:
+    spec:
+      kthreesConfigSpec:
+        agentConfig:
+          kubeletArgs:
+            - feature-gates=KubeletInUserNamespace=true
+          kubeProxyArgs:
+            - conntrack-max-per-core=0
+        serverConfig:
+          disableComponents:
+            - traefik
+          tlsSan:
+            - 0.0.0.0
+---
+apiVersion: infrastructure.cluster.x-k8s.io/v1beta2
+kind: DockerMachineTemplate
+metadata:
+  name: k3s-docker-control-plane
+spec:
+  template:
+    spec: {}
+---
+apiVersion: bootstrap.cluster.x-k8s.io/v1beta2
+kind: KThreesConfigTemplate
+metadata:
+  name: k3s-docker-default-worker
+spec:
+  template:
+    spec:
+      agentConfig:
+        kubeletArgs:
+          - feature-gates=KubeletInUserNamespace=true
+        kubeProxyArgs:
+          - conntrack-max-per-core=0
+---
+apiVersion: infrastructure.cluster.x-k8s.io/v1beta2
+kind: DockerMachineTemplate
+metadata:
+  name: k3s-docker-default-worker
+spec:
+  template:
+    spec: {}
